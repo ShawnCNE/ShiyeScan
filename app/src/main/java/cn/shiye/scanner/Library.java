@@ -11,6 +11,9 @@ final class Library {
     static final class Page {
         String source, image, text="";
         int rotation, filter, ink=Paper.DEFAULT_INK;
+        static final int CLEAN_REVISION=1;
+        int cleanRevision=CLEAN_REVISION;
+        CornerCut cut;
         boolean clean;
         float[] corners;
         Page(String source){this.source=source;}
@@ -18,13 +21,19 @@ final class Library {
             source=o.getString("source");image=o.getString("image");text=o.optString("text");
             rotation=o.getInt("rotation");filter=o.getInt("filter");corners=new float[8];
             clean=o.optBoolean("clean",false);
+            cleanRevision=o.optInt("cleanRevision",0);
+            JSONObject mask=o.optJSONObject("cornerCut");
+            if(mask!=null)cut=new CornerCut(mask.getInt("corner"),
+                (float)mask.getDouble("width"),(float)mask.getDouble("height"));
             ink=o.optInt("ink",Paper.DEFAULT_INK);
             for(int i=0;i<8;i++)corners[i]=(float)o.getJSONArray("corners").getDouble(i);
         }
         JSONObject json()throws JSONException{
             return new JSONObject().put("source",source).put("image",image).put("text",text)
                 .put("rotation",rotation).put("filter",filter).put("corners",new JSONArray(corners))
-                .put("clean",clean).put("ink",ink);
+                .put("clean",clean).put("ink",ink).put("cleanRevision",cleanRevision)
+                .put("cornerCut",cut==null?null:new JSONObject().put("corner",cut.corner())
+                    .put("width",cut.width()).put("height",cut.height()));
         }
     }
     static final class Doc {

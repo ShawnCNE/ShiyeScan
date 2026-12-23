@@ -94,6 +94,10 @@ public final class MainActivity extends Ui {
         if("text".equals(screen)&&!busy)saveText();
         super.onPause();
     }
+    @Override protected void onDestroy(){
+        if(capture!=null)capture.close();
+        super.onDestroy();
+    }
     @Override void start(String name,int color,Runnable onBack){
         if(capture!=null){capture.close();capture=null;}
         super.start(name,color,onBack);
@@ -114,7 +118,7 @@ public final class MainActivity extends Ui {
         put(header,icon(SEARCH,INK,23,"搜索文件",this::search),44,46);
         put(header,icon(tab==0?SHIELD:MORE,INK,23,tab==0?"隐私说明":"排序方式",()->{
             if(tab==0)new AlertDialog.Builder(this).setTitle("本地识别与存储")
-                .setMessage("识别模型已随应用安装。照片和识别文字在本机处理，应用没有联网权限。\n\n原图和扫描结果保存在应用内，卸载前请先导出重要文件。分享或导出后，文件由你选择的应用或位置管理。\n\n拾页扫描  1.1.0").setPositiveButton("知道了",null).show();
+                .setMessage("识别模型已随应用安装。照片和识别文字在本机处理，应用没有联网权限。\n\n原图和扫描结果保存在应用内，卸载前请先导出重要文件。分享或导出后，文件由你选择的应用或位置管理。\n\n拾页扫描  1.2.0").setPositiveButton("知道了",null).show();
             else sheet("排序方式",new String[]{"最近修改在前","最早修改在前"},i->{newest=i==0;refresh();});
         }),38,46);
         if(tab==0){
@@ -382,7 +386,9 @@ public final class MainActivity extends Ui {
         LinearLayout options=put(panel,row(),F,45);pad(options,16,0);
         Switch cleanup=put(options,new Switch(this),W,F);
         cleanup.setText("净化页角 ");cleanup.setTextColor(WHITE);cleanup.setTextSize(14);
-        cleanup.setChecked(p.clean);
+        boolean[] enabled={p.clean},syncing={false};
+        CornerCut[] manual={p.cut},detected={null};
+        float[][] geometry={view.q.clone()};
         cleanup.setContentDescription("净化页角，自动去除长尾夹和翻页痕迹");
         space(options,10);
         LinearLayout intensity=put(options,row(),0,F,1);
@@ -390,35 +396,59 @@ public final class MainActivity extends Ui {
         SeekBar ink=put(intensity,new SeekBar(this),0,F,1);
         ink.setMax(100);ink.setProgress(p.ink);ink.setContentDescription("黑白浓度");
         put(intensity,label("深",12,WHITE,false),W,F);
-        TextView explanation=put(options,one("清除边夹和翻页阴影",12,0xffc3cfe8,false),0,F,1);
-        explanation.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        TextView adjust=put(options,one("手动去翻页",13,WHITE,true),0,38,1);
+        adjust.setGravity(Gravity.CENTER);
+        adjust.setBackground(bg(0xff304569,13));
         LinearLayout filters=put(panel,row(),F,52);pad(filters,15,6);
 
         Runnable refreshControls=()->{
             boolean available=selected[0]==1||selected[0]==2;
-            cleanup.setEnabled(available);cleanup.setAlpha(available?1f:.4f);
+            syncing[0]=true;cleanup.setChecked(enabled[0]&&available);syncing[0]=false;
             intensity.setVisibility(selected[0]==2?View.VISIBLE:View.GONE);
-            explanation.setVisibility(selected[0]==2?View.GONE:View.VISIBLE);
-            explanation.setText(available?"清除边夹和翻页阴影":"增强、黑白可净化页角");
+            adjust.setText(manual[0]==null?"手动去翻页":"调整翻页范围");
+            adjust.setTextSize(selected[0]==2?12:14);
             for(int k=0;k<4;k++)filters.getChildAt(k*2).setBackground(bg(k==selected[0]?BLUE:0xff29354d,13));
         };
         Runnable reset=()->{
             preview.setImageDrawable(null);preview.setVisibility(View.GONE);
             view.setVisibility(View.VISIBLE);view.invalidate();
-            hint.setText("拖动四角调整范围，点滤镜预览");
+            hint.setText("正在裁剪原图 · 点滤镜查看处理结果");
+        };
+        Runnable checkGeometry=()->{
+            if(!Arrays.equals(geometry[0],view.q)){
+                if(manual[0]!=null)toast("裁剪范围已变，请重新调整翻页范围");
+                manual[0]=null;detected[0]=null;geometry[0]=view.q.clone();
+            }
         };
         Runnable render=()->{
+            checkGeometry.run();
             refreshControls.run();
             int mode=selected[0],density=ink.getProgress();
             boolean clear=cleanup.isChecked();
             float[] q=view.q.clone();
             preview.setImageDrawable(null);
-            task("正在处理扫描件",()->Images.render(view.image,q,mode,clear,density),result->{
+            Corners.Report report=new Corners.Report();
+            task("正在处理扫描件",()->Images.render(view.image,q,mode,clear,density,manual[0],report),result->{
                 view.setVisibility(View.GONE);preview.setVisibility(View.VISIBLE);
                 preview.setImageBitmap(result);preview.post(preview::fit);
-                hint.setText("双击放大核对 · 点「裁剪」调整四角");
+                if(clear)detected[0]=report.fold;
+                if(!clear)hint.setText("净化已关闭 · 双击放大核对");
+                else if(manual[0]!=null)hint.setText("已按手动范围去翻页 · 双击放大核对");
+                else if(report.fold!=null)hint.setText("已清除翻页 · 双击放大核对");
+                else if(report.clip)hint.setText("已清除边夹 · 可手动去翻页");
+                else hint.setText("未识别到翻页，可点「手动去翻页」");
             });
         };
+        click(adjust,()->{
+            checkGeometry.run();
+            float[] q=view.q.clone();
+            task("正在载入页角",()->Images.render(view.image,q,0,false,0),raw->
+                FoldView.show(this,raw,manual[0]!=null?manual[0]:detected[0],cut->{
+                    manual[0]=cut;enabled[0]=true;
+                    if(selected[0]!=2)selected[0]=1;
+                    render.run();
+                }));
+        });
         for(int i=0;i<4;i++){
             int idx=i;
             TextView t=button(Images.FILTERS[i],WHITE,0xff29354d,13,()->{
@@ -427,7 +457,12 @@ public final class MainActivity extends Ui {
             put(filters,t,0,F,1);if(i!=3)space(filters,9);
         }
         refreshControls.run();
-        cleanup.setOnCheckedChangeListener((check,on)->render.run());
+        cleanup.setOnCheckedChangeListener((check,on)->{
+            if(syncing[0])return;
+            enabled[0]=on;
+            if(on&&selected[0]!=2)selected[0]=1;
+            render.run();
+        });
         ink.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int value,boolean user){
                 if(user)hint.setText("黑白浓度  "+value+"%");
@@ -447,28 +482,37 @@ public final class MainActivity extends Ui {
         }),0,F,1);
         put(tools,tool(PHOTO,"完整画面",WHITE,0,()->{reset.run();view.q=Edges.whole();}),0,F,1);
         put(tools,tool(ROTATE,"旋转",WHITE,0,()->{
-            reset.run();turns[0]=(turns[0]+1)%4;
-            Bitmap src=view.image;view.image=Images.rotate(src,1);src.recycle();view.q=Edges.rotate(view.q);view.invalidate();
+            checkGeometry.run();turns[0]=(turns[0]+1)%4;
+            Bitmap src=view.image;view.image=Images.rotate(src,1);src.recycle();view.q=Edges.rotate(view.q);
+            geometry[0]=view.q.clone();detected[0]=null;
+            if(manual[0]!=null)manual[0]=manual[0].rotate();
+            render.run();
         }),0,F,1);
         put(top,button("完成",WHITE,BLUE,20,()->{
+            checkGeometry.run();
             boolean clean=cleanup.isChecked();
             int density=ink.getProgress();
-            if(turns[0]==p.rotation&&Arrays.equals(view.q,p.corners)&&selected[0]==p.filter
-                    &&clean==p.clean&&density==p.ink){detail();return;}
+            boolean same=turns[0]==p.rotation&&Arrays.equals(view.q,p.corners)&&selected[0]==p.filter
+                    &&clean==p.clean&&density==p.ink&&Objects.equals(p.cut,manual[0]);
+            if(same&&(!clean||p.cleanRevision>=Page.CLEAN_REVISION)){detail();return;}
             Runnable commit=()->{
                 Doc copy=doc.copy();Page pageCopy=copy.pages.get(page);
-                pageCopy.corners=view.q.clone();pageCopy.rotation=turns[0];pageCopy.filter=selected[0];pageCopy.text="";
-                pageCopy.clean=clean;pageCopy.ink=density;
+                pageCopy.corners=view.q.clone();pageCopy.rotation=turns[0];pageCopy.filter=selected[0];
+                if(!same)pageCopy.text="";
+                pageCopy.clean=clean;pageCopy.ink=density;pageCopy.cut=manual[0];
+                pageCopy.cleanRevision=Page.CLEAN_REVISION;
                 preview.setImageDrawable(null);
                 task("正在保存扫描件",()->{
-                    Bitmap bm=Images.render(view.image,pageCopy.corners,pageCopy.filter,clean,density);
+                    Bitmap bm=Images.render(view.image,pageCopy.corners,pageCopy.filter,clean,density,
+                            pageCopy.cut,new Corners.Report());
                     try{store.setImage(copy,pageCopy,bm);store.save(copy);}finally{bm.recycle();}
                     return copy;
                 },saved->{doc=saved;detail();});
             };
-            if(!p.text.isEmpty())confirm("更新扫描件？","修改图片后将清空本页已有的识别文字，需要重新识别。","更新",commit);
+            if(!same&&!p.text.isEmpty())confirm("更新扫描件？","修改图片后将清空本页已有的识别文字，需要重新识别。","更新",commit);
             else commit.run();
         }),78,38);
+        render.run();
     }
 
     void recognize(boolean all){

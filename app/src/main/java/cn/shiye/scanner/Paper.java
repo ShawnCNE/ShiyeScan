@@ -30,6 +30,9 @@ final class Paper {
         return levels;
     }
     static void apply(int[] rgb,int w,int h,int mode,boolean clean,int ink){
+        apply(rgb,w,h,mode,clean,ink,null,new Corners.Report());
+    }
+    static void apply(int[] rgb,int w,int h,int mode,boolean clean,int ink,CornerCut manual,Corners.Report report){
         if(mode==0)return;
         if(mode==3){
             for(int i=0;i<rgb.length;i++)rgb[i]=mono(gray(rgb[i]));
@@ -43,7 +46,10 @@ final class Paper {
         int[] grid=illumination(lum,w,h,cell,cols,rows,gain);
         // Estimate exposure before marking artifacts. White fill must not
         // alter the background estimate at the edge of a cleaned region.
-        if(clean&&Math.min(w,h)>=180)Corners.clean(rgb,w,h);
+        if(clean){
+            if(Math.min(w,h)>=180)Corners.clean(rgb,w,h,manual,report);
+            else if(manual!=null)manual.erase(rgb,w,h);
+        }
         int[] x0=new int[w],x1=new int[w],wx=new int[w];
         for(int x=0;x<w;x++){
             int u=Math.max(0,x-cell/2);

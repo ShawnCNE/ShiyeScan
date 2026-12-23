@@ -71,6 +71,10 @@ final class Images {
     }
     static int dist(float[] p,int i,int j){return (int)Math.round(Math.hypot(p[i]-p[j],p[i+1]-p[j+1]));}
     static Bitmap render(Bitmap b,float[] corners,int mode,boolean clean,int ink){
+        return render(b,corners,mode,clean,ink,null,new Corners.Report());
+    }
+    static Bitmap render(Bitmap b,float[] corners,int mode,boolean clean,int ink,
+                         CornerCut manual,Corners.Report report){
         float[] p=corners.clone();
         for(int i=0;i<8;i++)p[i]*=i%2==0?b.getWidth():b.getHeight();
         int w=Math.max(1,Math.max(dist(p,0,2),dist(p,4,6)));
@@ -85,7 +89,7 @@ final class Images {
         if(mode==0)return out;
         int[] rgb=new int[w*h];
         out.getPixels(rgb,0,w,0,0,w,h);
-        Paper.apply(rgb,w,h,mode,clean,ink);
+        Paper.apply(rgb,w,h,mode,clean,ink,manual,report);
         out.setPixels(rgb,0,w,0,0,w,h);
         return out;
     }

@@ -7,7 +7,11 @@ final class Corners {
     private final int origin,dx,dy,shortSide;
     private final double scale;
     private final int[] light;
-    private static final int N=240;
+    private static final int N=344;
+    static final class Report {
+        CornerCut fold;
+        boolean clip;
+    }
     private Corners(int[] rgb,int w,int h,int corner){
         this.rgb=rgb;
         boolean right=(corner&1)!=0,bottom=(corner&2)!=0;
@@ -21,56 +25,109 @@ final class Corners {
         return origin+(int)(x*scale)*dx+(int)(y*scale)*dy;
     }
     static void clean(int[] rgb,int w,int h){
+        clean(rgb,w,h,null,new Report());
+    }
+    static void clean(int[] rgb,int w,int h,CornerCut manual,Report report){
         for(int i=0;i<4;i++){
+            // An explicit selection replaces automatic removal at this corner.
+            if(manual!=null&&i==manual.corner()){
+                // A faint shadow can extend past the user-selected crease.
+                // Suppress only light, low-detail pixels on the paper side.
+                softenShadow(rgb,w,h,manual);
+                continue;
+            }
             Corners c=new Corners(rgb,w,h,i);
-            if(!c.fold()){c.clip(false);c.clip(true);}
+            CornerCut found=c.fold(i,w,h);
+            if(found!=null){
+                if(report.fold==null)report.fold=found;
+            }else{
+                report.clip|=c.clip(false);
+                report.clip|=c.clip(true);
+            }
         }
+        if(manual!=null)manual.erase(rgb,w,h);
     }
 
-    // Look for a continuous diagonal trough between two illuminated sheets.
-    // Test both sides of the seam so text baselines do not count as folds.
-    private boolean fold(){
+    private static void softenShadow(int[] rgb,int w,int h,CornerCut cut){
+        float a=w*cut.width(),b=h*cut.height();
+        double band=Math.min(Math.min(a,b)*.18,Math.min(w,h)*.035)*Math.hypot(a,b);
+        int dx=(cut.corner()&1)==0?1:-1,dy=cut.corner()<2?w:-w;
+        int origin=(dx>0?0:w-1)+(dy>0?0:(h-1)*w);
+        // Defer the writes until after sampling to keep the neighborhood intact.
+        java.util.BitSet shadow=new java.util.BitSet();
+        for(int y=2;y<h-2&&y*a<a*b+band;y++){
+            int start=Math.max(2,(int)(a-y*a/b));
+            for(int x=start;x<w-2&&x*b+y*a<a*b+band;x++){
+                int i=origin+x*dx+y*dy,c=rgb[i],value=Paper.gray(c);
+                if(value<145||Math.abs((c>>16&255)-(c&255))>30)continue;
+                int low=value,high=value;
+                for(int v=-2;v<=2;v++)for(int u=-2;u<=2;u++){
+                    int s=Paper.gray(rgb[i+v*w+u]);
+                    low=Math.min(low,s);high=Math.max(high,s);
+                }
+                if(high-low<=26)shadow.set(i);
+            }
+        }
+        for(int i=shadow.nextSetBit(0);i>=0;i=shadow.nextSetBit(i+1))rgb[i]=ERASE;
+    }
+
+    // A turned leaf often starts partway along the seam and ends on a
+    // different sheet. Seek a sustained trough, with gaps allowed for print.
+    // Compare both sides locally so dim scenes need no fixed exposure.
+    private CornerCut fold(int corner,int w,int h){
         int best=0,bx=0,by=0;
-        for(int a=38;a<=208;a+=2)for(int b=Math.max(38,a/3);b<=Math.min(218,a*3);b+=2){
-            int sum=0,valid=0;
-            for(int i=4;i<=44;i++){
+        for(int a=30;a<=318;a+=3)for(int b=Math.max(30,a/3);b<=Math.min(318,a*3);b+=3){
+            int score=0,valid=0,run=0,gap=0,longest=0,wide=0;
+            for(int i=2;i<=46;i++){
                 int x=(a*i+24)/48,y=(b*(48-i)+24)/48;
                 int pos=y*N+x;
                 int center=light[pos];
-                if(center<80||center>225)continue;
-                int outside=light[Math.max(0,y-9)*N+Math.max(0,x-9)];
-                int inside=light[pos+12*N+12];
-                int depth=Math.min(inside-center,outside-center);
-                if(depth<10||inside<155||outside<145)continue;
-                valid++;sum+=Math.min(60,depth);
+                int outside=light[Math.max(0,y-10)*N+Math.max(0,x-10)];
+                int inside=light[pos+13*N+13];
+                int paper=Math.min(inside,outside);
+                int depth=paper-center;
+                if(paper<105||center<55||depth*16<paper||center*2<paper){
+                    if(++gap>2)run=0;
+                    continue;
+                }
+                gap=0;longest=Math.max(longest,++run);
+                valid++;score+=Math.min(60,depth*225/paper);
+                if(light[pos+2*N+2]<inside-5||light[pos-1-N]<outside-5)wide++;
             }
-            if(valid>=30&&sum>best){best=sum;bx=a;by=b;}
+            // For incomplete seams demand a long connected middle segment
+            // and a broad penumbra. Thin slanted rules alone are insufficient.
+            if(valid<24||longest<18||wide*2<valid||score<valid*17)continue;
+            if(valid<31&&(longest<22||a+b<160))continue;
+            if(score>best){best=score;bx=a;by=b;}
         }
-        if(best<730)return false;
+        if(best==0)return null;
         double length=Math.hypot(bx,by);
-        int width=(int)((bx+60)*scale),height=(int)((by+60)*scale);
+        int width=(int)((bx+90)*scale),height=(int)((by+90)*scale);
         for(int y=0;y<height;y++)for(int x=0;x<width;x++){
             double d=(x*by+y*bx-bx*by*scale)/length;
-            if(d>26*scale)break;
+            if(d>28*scale)break;
             int i=origin+x*dx+y*dy;
             // Only feather into light paper on the inside of the fold.
             if(d<=3*scale||!nearInk(x,y))rgb[i]=ERASE;
         }
-        return true;
+        return new CornerCut(corner,(float)(bx*scale/w),(float)(by*scale/h));
     }
 
     private boolean nearInk(int x,int y){
         // Dark stroke cores are surrounded by antialiased edge pixels.
         // Keep a small halo, including the light edges of thin letters.
         if(x<2||y<2)return false;
+        int tx=Math.min(N-1,(int)(x/scale)+13),ty=Math.min(N-1,(int)(y/scale)+13);
+        int paper=Math.max(light[ty*N+tx],Math.max(light[(ty-6)*N+tx],light[ty*N+tx-6]));
+        int threshold=Math.min(140,paper*3/5);
         for(int v=y-2;v<=y+2;v++)for(int u=x-2;u<=x+2;u++)
-            if(Paper.gray(rgb[origin+u*dx+v*dy])<127)return true;
+            if(Paper.gray(rgb[origin+u*dx+v*dy])<threshold)return true;
         return false;
     }
 
     // Clips have a compact jaw on the edge and two narrow wire runs
     // separated by a paper-colored opening. Inspect the two edge directions.
-    private void clip(boolean transposed){
+    private boolean clip(boolean transposed){
         final int w=132,h=186;
         byte[] mask=new byte[w*h];
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
@@ -126,8 +183,9 @@ final class Corners {
                 int i=origin+u*(transposed?dy:dx)+v*(transposed?dx:dy);
                 if(around[row*w+col]||Paper.gray(rgb[i])>161)rgb[i]=ERASE;
             }
-            return;
+            return true;
         }
+        return false;
     }
 
     // Remove narrow strips of the desk left by a slightly curved paper
