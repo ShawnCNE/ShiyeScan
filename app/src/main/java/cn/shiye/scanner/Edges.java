@@ -89,7 +89,7 @@ final class Edges {
             double score=area*(light?1:.85);
             if(score>top&&valid(q)){top=score;result=q;}
         }
-        return result;
+        return top==0?PageLines.find(gray,w,h):result;
     }
     static boolean valid(float[] q) {
         for(int i=0;i<8;i+=2){

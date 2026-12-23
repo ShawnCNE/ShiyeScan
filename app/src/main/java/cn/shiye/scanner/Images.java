@@ -51,17 +51,26 @@ final class Images {
         return Bitmap.createScaledBitmap(b,Math.max(1,Math.round(b.getWidth()*ratio)),Math.max(1,Math.round(b.getHeight()*ratio)),true);
     }
     static float[] detect(Bitmap src){
-        Bitmap b=scaled(src,400);
-        int w=b.getWidth(),h=b.getHeight();
-        int[] g=new int[w*h];b.getPixels(g,0,w,0,0,w,h);
-        if(src!=b)b.recycle();
-        for(int i=0;i<g.length;i++)g[i]=gray(g[i]);
+        int width=src.getWidth(),height=src.getHeight();
+        double scale=Math.min(1,640.0/Math.max(width,height));
+        int w=Math.max(1,(int)Math.round(width*scale)),h=Math.max(1,(int)Math.round(height*scale));
+        int[] g=new int[w*h],line=new int[width*2];
+        // Sample small neighborhoods to suppress JPEG noise without
+        // allocating a second full-resolution bitmap for detection.
+        for(int y=0;y<h;y++){
+            int cy=(int)((y+.5)*height/h);
+            int lines=cy==0?1:2;
+            src.getPixels(line,0,width,0,cy-lines+1,width,lines);
+            for(int x=0;x<w;x++){
+                int cx=(int)((x+.5)*width/w),l=Math.max(0,cx-1),off=(lines-1)*width;
+                g[y*w+x]=(Paper.gray(line[cx])+Paper.gray(line[l])
+                        +Paper.gray(line[off+cx])+Paper.gray(line[off+l])+2)/4;
+            }
+        }
         return Edges.detect(g,w,h);
     }
-    static int gray(int c){return (77*((c>>16)&255)+150*((c>>8)&255)+29*(c&255))>>8;}
-    static int clamp(int v){return Math.min(255,Math.max(0,v));}
     static int dist(float[] p,int i,int j){return (int)Math.round(Math.hypot(p[i]-p[j],p[i+1]-p[j+1]));}
-    static Bitmap render(Bitmap b,float[] corners,int mode){
+    static Bitmap render(Bitmap b,float[] corners,int mode,boolean clean,int ink){
         float[] p=corners.clone();
         for(int i=0;i<8;i++)p[i]*=i%2==0?b.getWidth():b.getHeight();
         int w=Math.max(1,Math.max(dist(p,0,2),dist(p,4,6)));
@@ -74,40 +83,10 @@ final class Images {
         Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         Canvas c=new Canvas(out);c.drawColor(Color.WHITE);c.drawBitmap(b,warp,SMOOTH);
         if(mode==0)return out;
-        int[] line=new int[w];
-        // Estimate local illumination on a reduced image to avoid an integral table per full-size pixel.
-        int sw=(w+3)/4,sh=(h+3)/4,stride=sw+1;
-        int[] sums=new int[stride*(sh+1)];
-        if(mode==2||mode==1){
-            Bitmap sm=Bitmap.createScaledBitmap(out,sw,sh,true);
-            for(int y=0;y<sh;y++){
-                sm.getPixels(line,0,sw,0,y,sw,1);
-                int sum=0;
-                for(int x=0;x<sw;x++){
-                    sum+=gray(line[x]);sums[(y+1)*stride+x+1]=sum+sums[y*stride+x+1];
-                }
-            }
-            if(sm!=out)sm.recycle();
-        }
-        int r=Math.max(5,Math.min(sw,sh)/(mode==2?40:16));
-        for(int y=0;y<h;y++){
-            out.getPixels(line,0,w,0,y,w,1);
-            int y0=Math.max(0,y/4-r),y1=Math.min(sh,y/4+r+1);
-            for(int x=0;x<w;x++){
-                int v=line[x],lum=gray(v);
-                if(mode==3){line[x]=Color.rgb(lum,lum,lum);continue;}
-                int x0=Math.max(0,x/4-r),x1=Math.min(sw,x/4+r+1);
-                int avg=(sums[y1*stride+x1]-sums[y0*stride+x1]-sums[y1*stride+x0]+sums[y0*stride+x0])/((x1-x0)*(y1-y0));
-                if(mode==2){
-                    int g=clamp((lum-(avg*88/100-3))*8+128);
-                    line[x]=Color.rgb(g,g,g);
-                }else{
-                    int shift=(lum-128)/5+Math.max(0,225-Math.max(160,avg))*lum/255;
-                    line[x]=Color.rgb(clamp(Color.red(v)+shift),clamp(Color.green(v)+shift),clamp(Color.blue(v)+shift));
-                }
-            }
-            out.setPixels(line,0,w,0,y,w,1);
-        }
+        int[] rgb=new int[w*h];
+        out.getPixels(rgb,0,w,0,0,w,h);
+        Paper.apply(rgb,w,h,mode,clean,ink);
+        out.setPixels(rgb,0,w,0,0,w,h);
         return out;
     }
     static void save(Bitmap bitmap,File f,int quality)throws IOException{

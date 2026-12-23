@@ -10,17 +10,21 @@ import java.util.*;
 final class Library {
     static final class Page {
         String source, image, text="";
-        int rotation, filter;
+        int rotation, filter, ink=Paper.DEFAULT_INK;
+        boolean clean;
         float[] corners;
         Page(String source){this.source=source;}
         Page(JSONObject o)throws JSONException{
             source=o.getString("source");image=o.getString("image");text=o.optString("text");
             rotation=o.getInt("rotation");filter=o.getInt("filter");corners=new float[8];
+            clean=o.optBoolean("clean",false);
+            ink=o.optInt("ink",Paper.DEFAULT_INK);
             for(int i=0;i<8;i++)corners[i]=(float)o.getJSONArray("corners").getDouble(i);
         }
         JSONObject json()throws JSONException{
             return new JSONObject().put("source",source).put("image",image).put("text",text)
-                .put("rotation",rotation).put("filter",filter).put("corners",new JSONArray(corners));
+                .put("rotation",rotation).put("filter",filter).put("corners",new JSONArray(corners))
+                .put("clean",clean).put("ink",ink);
         }
     }
     static final class Doc {
@@ -96,7 +100,7 @@ final class Library {
     }
     void setImage(Doc d,Page p,Bitmap b)throws IOException{
         String file=UUID.randomUUID()+".jpg";
-        Images.save(b,file(d,file),94);
+        Images.save(b,file(d,file),97);
         Bitmap thumb=Images.scaled(b,225);
         Images.save(thumb,file(d,file+".thumb"),86);
         if(thumb!=b)thumb.recycle();
@@ -108,7 +112,8 @@ final class Library {
         Images.save(b,file(d,p.source),96);
         p.corners=detect?Images.detect(b):Edges.whole();
         p.filter=filter;
-        Bitmap result=Images.render(b,p.corners,filter);
+        p.clean=detect&&!d.card;
+        Bitmap result=Images.render(b,p.corners,filter,p.clean,p.ink);
         try{setImage(d,p,result);}finally{result.recycle();}
         d.pages.add(p);return p;
     }
