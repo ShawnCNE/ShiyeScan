@@ -13,13 +13,12 @@ final class LiveFrame extends View {
     final PreviewTracker tracker=new PreviewTracker();
     final float density;
     final TextView prompt;
-    final boolean card;
     final String idle;
     private float[] quad;
     private final Runnable expire=()->update(null,false);
 
-    LiveFrame(Context context,boolean card,TextView prompt,String idle){
-        super(context);this.card=card;this.idle=idle;this.prompt=prompt;
+    LiveFrame(Context context,TextView prompt,String idle){
+        super(context);this.idle=idle;this.prompt=prompt;
         density=getResources().getDisplayMetrics().density;
         pen.setStrokeJoin(Paint.Join.ROUND);pen.setStrokeCap(Paint.Cap.ROUND);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -48,7 +47,7 @@ final class LiveFrame extends View {
     @Override protected void onDraw(Canvas canvas){
         float w=getWidth(),h=getHeight();
         if(quad==null){
-            float bw=Math.min(w*.85f,h*(card?1.22f:.64f)),bh=bw*(card?.631f:1.32f);
+            float bw=Math.min(w*.85f,h*.64f),bh=bw*1.32f;
             canvas.translate(w/2,h/2);pen.setStyle(Paint.Style.STROKE);
             pen.setColor(0x8affffff);pen.setStrokeWidth(1.2f*density);
             pen.setPathEffect(new DashPathEffect(new float[]{5*density,5*density},0));

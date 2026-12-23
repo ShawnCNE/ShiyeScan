@@ -9,6 +9,7 @@ import androidx.camera.core.Camera;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.OneShotPreDrawListener;
 import java.io.File;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +29,7 @@ final class CameraScreen {
     final PreviewTracker detector=new PreviewTracker();
     ImageAnalysis analysis;
     LiveFrame overlay;
+    CardFrame cardFrame;
     long lastFrame;
     CameraScreen(MainActivity a){this.a=a;}
     void show(){
@@ -36,13 +38,14 @@ final class CameraScreen {
         flash.setTextSize(14);
         FrameLayout frame=a.put(a.panel,new FrameLayout(a),F,0,1);
         PreviewView view=a.layer(frame,new PreviewView(a),F,F,Gravity.CENTER);
-        view.setScaleType(PreviewView.ScaleType.FIT_CENTER);
+        boolean card=a.doc.card;
+        view.setScaleType(card?PreviewView.ScaleType.FILL_CENTER:PreviewView.ScaleType.FIT_CENTER);
         view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
-        boolean card=a.mode==2;
-        String idle=card?(a.doc.pages.size()%2==0?"横向拍摄证件正面":"横向拍摄证件反面"):"将纸张四边放入画面，轻触对焦";
+        String idle=card?(a.doc.pages.size()%2==0?"将证件正面对齐框内":"将证件反面对齐框内"):"将纸张四边放入画面，轻触对焦";
         TextView guide=a.put(a.panel,a.label(idle,14,WHITE,false),F,45);
         guide.setGravity(Gravity.CENTER);
-        overlay=a.layer(frame,new LiveFrame(a,card,guide,idle),F,F,Gravity.CENTER);
+        if(card)cardFrame=a.layer(frame,new CardFrame(a,null),F,F,Gravity.CENTER);
+        else overlay=a.layer(frame,new LiveFrame(a,guide,idle),F,F,Gravity.CENTER);
         LinearLayout foot=a.put(a.panel,a.row(),F,116);a.pad(foot,16,4);
         a.put(foot,a.tool(PHOTO,"相册",WHITE,0,a::pick),0,F,1);
         FrameLayout shutter=a.put(foot,new FrameLayout(a),74,74);shutter.setBackground(a.bg(WHITE,37));
@@ -51,7 +54,8 @@ final class CameraScreen {
         shutter.setContentDescription("拍照");a.click(shutter,this::shoot);
         a.put(foot,a.tool(CLOSE,"取消",WHITE,0,a.back),0,F,1);
         var future=ProcessCameraProvider.getInstance(a);
-        future.addListener(()->{
+        // Request the shared viewport only after PreviewView has real bounds.
+        OneShotPreDrawListener.add(view,()->future.addListener(()->{
             if(closed)return;
             try{
                 provider=future.get();provider.unbindAll();
@@ -60,16 +64,19 @@ final class CameraScreen {
                 capture=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build();
                 CameraSelector lens=provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)?
                     CameraSelector.DEFAULT_BACK_CAMERA:CameraSelector.DEFAULT_FRONT_CAMERA;
-                analysis=new ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
-                analysis.setAnalyzer(analyzer,image->analyze(image,view));
+                UseCaseGroup.Builder group=new UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture);
+                ViewPort port=view.getViewPort();
+                if(port!=null)group.setViewPort(port);
+                if(!card){
+                    analysis=new ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
+                    analysis.setAnalyzer(analyzer,image->analyze(image,view));
+                    group.addUseCase(analysis);
+                }
                 try{
-                    UseCaseGroup.Builder group=new UseCaseGroup.Builder()
-                        .addUseCase(preview).addUseCase(capture).addUseCase(analysis);
-                    ViewPort port=view.getViewPort();
-                    if(port!=null)group.setViewPort(port);
                     camera=provider.bindToLifecycle(a,lens,group.build());
                 }catch(IllegalArgumentException unsupported){
+                    if(card)throw unsupported;
                     // Some legacy cameras cannot stream three outputs together.
                     analysis.clearAnalyzer();provider.unbindAll();
                     camera=provider.bindToLifecycle(a,lens,preview,capture);
@@ -86,7 +93,7 @@ final class CameraScreen {
             }catch(Exception e){
                 guide.setText("相机无法启动，请从相册导入");capture=null;
             }
-        },ContextCompat.getMainExecutor(a));
+        },ContextCompat.getMainExecutor(a)));
     }
     void toggle(LinearLayout bar){
         if(camera==null||!camera.getCameraInfo().hasFlashUnit()){a.toast("此设备无法补光");return;}
@@ -95,6 +102,10 @@ final class CameraScreen {
     }
     void shoot(){
         if(capture==null){a.toast("相机尚未就绪");return;}
+        if(cardFrame!=null){
+            if(cardFrame.box!=null)shootCard(cardFrame.box);
+            return;
+        }
         a.busy=true;
         File file=new File(a.getCacheDir(),"capture-"+System.nanoTime()+".jpg");
         capture.takePicture(new ImageCapture.OutputFileOptions.Builder(file).build(),
@@ -105,6 +116,23 @@ final class CameraScreen {
               }
               @Override public void onError(ImageCaptureException e){a.busy=false;file.delete();a.toast("拍摄失败，请重试");}
           });
+    }
+    private void shootCard(CardBox box){
+        a.busy=true;
+        capture.takePicture(ContextCompat.getMainExecutor(a),new ImageCapture.OnImageCapturedCallback(){
+            @Override public void onCaptureSuccess(ImageProxy image){
+                a.busy=false;
+                if(closed||a.isDestroyed()){image.close();return;}
+                a.task("正在截取框内",()->{
+                    try{return CardFlow.cropCapture(image,box);}
+                    finally{image.close();}
+                },result->new CardFlow(a,Collections.emptyList()).review(result,null));
+            }
+            @Override public void onError(ImageCaptureException failure){
+                a.busy=false;
+                if(!closed)a.toast("拍摄失败，请重试");
+            }
+        });
     }
     private void analyze(ImageProxy image,PreviewView view){
         try{

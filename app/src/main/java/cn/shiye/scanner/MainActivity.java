@@ -118,7 +118,7 @@ public final class MainActivity extends Ui {
         put(header,icon(SEARCH,INK,23,"搜索文件",this::search),44,46);
         put(header,icon(tab==0?SHIELD:MORE,INK,23,tab==0?"隐私说明":"排序方式",()->{
             if(tab==0)new AlertDialog.Builder(this).setTitle("本地识别与存储")
-                .setMessage("识别模型已随应用安装。照片和识别文字在本机处理，应用没有联网权限。\n\n原图和扫描结果保存在应用内，卸载前请先导出重要文件。分享或导出后，文件由你选择的应用或位置管理。\n\n拾页扫描  1.2.0").setPositiveButton("知道了",null).show();
+                .setMessage("识别模型已随应用安装。照片和识别文字在本机处理，应用没有联网权限。\n\n普通扫描保留原图，证件扫描只保存确认后的框内区域。卸载前请先导出重要文件。分享或导出后，文件由你选择的应用或位置管理。\n\n拾页扫描  1.3.0").setPositiveButton("知道了",null).show();
             else sheet("排序方式",new String[]{"最近修改在前","最早修改在前"},i->{newest=i==0;refresh();});
         }),38,46);
         if(tab==0){
@@ -139,7 +139,7 @@ public final class MainActivity extends Ui {
             LinearLayout tools=put(body,row(),F,111);tools.setBackground(bg(WHITE,20));pad(tools,4,0);
             put(tools,tool(PHOTO,"相册导入",BLUE,PALE,()->{create(0);pick();}),0,F,1);
             put(tools,tool(TEXT,"提取文字",0xff8352e6,0xfff2ecff,()->choose(1)),0,F,1);
-            put(tools,tool(ID,"证件扫描",0xff079e91,0xffdef8f3,()->choose(2)),0,F,1);
+            put(tools,tool(ID,"证件扫描",0xff079e91,0xffdef8f3,()->{create(2);camera();}),0,F,1);
             put(tools,tool(PDF,"图片转PDF",0xffed6747,0xffffede7,()->{create(3);pick();}),0,F,1);
             space(body,17);
             LinearLayout recent=put(body,row(),F,52);
@@ -251,7 +251,7 @@ public final class MainActivity extends Ui {
     }
     void choose(int what){
         create(what);
-        sheet(what==2?"横版证件正反面可排在同一张 A4 纸上":"提取图片中的中英文文字",
+        sheet("提取图片中的中英文文字",
             new String[]{"拍照扫描","相册导入"},i->{if(i==0)camera();else pick();});
     }
     void pick(){album.launch(new String[]{"image/*"});}
@@ -264,6 +264,7 @@ public final class MainActivity extends Ui {
     }
     void importPages(List<Uri> uris,boolean demo){
         if(doc==null)create(0);
+        if(doc.card&&!demo){new CardFlow(this,uris).load();return;}
         Doc next=doc.copy();int index=next.pages.size();
         boolean recognize=ocrOnImport;
         task(uris.size()>1?"正在处理 "+uris.size()+" 张图片":"正在校正文档",()->{
@@ -275,7 +276,7 @@ public final class MainActivity extends Ui {
                 Bitmap b=null;
                 try{
                     b=Images.load(getContentResolver(),uri);
-                    store.add(next,b,next.card||mode==3?0:1,mode!=3);
+                    store.add(next,b,mode==3?0:1,mode!=3);
                 }catch(IOException|SecurityException ex){skipped++;}
                 finally{
                     if(b!=null)b.recycle();
@@ -293,7 +294,6 @@ public final class MainActivity extends Ui {
             if(skipped>0)toast(skipped+" 张图片未能导入");
             if(recognize)recognize(doc.pages.size()>1);
             else if(mode==3&&index==0)export(doc,0,false);
-            else if(doc.card&&uris.size()==1)edit();
         });
     }
     Page current(){return doc.pages.get(page);}
@@ -323,7 +323,8 @@ public final class MainActivity extends Ui {
         LinearLayout row=put(footer,row(),F,69);
         put(row,tool(ADD,"加页",INK,0,()->{
             mode=doc.card?2:0;ocrOnImport=false;
-            sheet("向文档添加页面",new String[]{"继续拍照","相册导入"},i->{if(i==0)camera();else pick();});
+            if(doc.card)camera();
+            else sheet("向文档添加页面",new String[]{"继续拍照","相册导入"},i->{if(i==0)camera();else pick();});
         }),0,F,1);
         put(row,tool(EDIT,"裁剪滤镜",INK,0,this::edit),0,F,1);
         put(row,tool(TEXT,current().text.isEmpty()?"AI 识字":"查看文字",BLUE,0,()->{

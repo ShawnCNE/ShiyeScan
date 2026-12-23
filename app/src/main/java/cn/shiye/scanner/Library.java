@@ -11,7 +11,7 @@ final class Library {
     static final class Page {
         String source, image, text="";
         int rotation, filter, ink=Paper.DEFAULT_INK;
-        static final int CLEAN_REVISION=1;
+        static final int CLEAN_REVISION=2;
         int cleanRevision=CLEAN_REVISION;
         CornerCut cut;
         boolean clean;
@@ -114,6 +114,15 @@ final class Library {
         Images.save(thumb,file(d,file+".thumb"),86);
         if(thumb!=b)thumb.recycle();
         p.image=file;
+    }
+    void addCard(Doc d,Bitmap cropped)throws IOException{
+        if(!dir(d).isDirectory()&&!dir(d).mkdirs())throw new IOException("无法创建证件文件夹");
+        Page p=new Page("");
+        p.corners=Edges.whole();
+        setImage(d,p,cropped);
+        // Re-editing can recover the original card, never the surrounding scene.
+        p.source=p.image;
+        d.pages.add(p);
     }
     Page add(Doc d,Bitmap b,int filter,boolean detect)throws IOException{
         if(!dir(d).isDirectory()&&!dir(d).mkdirs())throw new IOException("无法创建文件夹，请检查剩余空间");

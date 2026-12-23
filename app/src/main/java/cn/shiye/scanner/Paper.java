@@ -44,8 +44,8 @@ final class Paper {
         for(int i=0;i<rgb.length;i++)lum[i]=(byte)gray(rgb[i]);
         int[] gain=new int[cols*rows];
         int[] grid=illumination(lum,w,h,cell,cols,rows,gain);
-        // Estimate exposure before marking artifacts. White fill must not
-        // alter the background estimate at the edge of a cleaned region.
+        // Compute exposure before marking artifacts. The mask survives tone
+        // mapping so its fill can match the final paper, including its tint.
         if(clean){
             if(Math.min(w,h)>=180)Corners.clean(rgb,w,h,manual,report);
             else if(manual!=null)manual.erase(rgb,w,h);
@@ -65,7 +65,7 @@ final class Paper {
             int a=(v/cell)*cols,b=Math.min(a+cols,(rows-1)*cols),sy=v%cell;
             int prev=y==0?0:-w,next=y==h-1?0:w;
             for(int x=0,i=y*w;x<w;x++,i++){
-                if(rgb[i]==Corners.ERASE){rgb[i]=0xffffffff;continue;}
+                if(rgb[i]==Corners.ERASE)continue;
                 int sa=grid[a+x0[x]]*(cell-wx[x])+grid[a+x1[x]]*wx[x];
                 int sb=grid[b+x0[x]]*(cell-wx[x])+grid[b+x1[x]]*wx[x];
                 int white=(sa*(cell-sy)+sb*sy+cell*cell/2)/(cell*cell);
@@ -91,6 +91,9 @@ final class Paper {
                 rgb[i]=0xff000000|clamp(r+offset)<<16|clamp(green+offset)<<8|clamp(blue+offset);
             }
         }
-        if(clean&&Math.min(w,h)>=180)Corners.trimStrips(rgb,w,h);
+        if(clean){
+            if(Math.min(w,h)>=180)Corners.trimStrips(rgb,w,h);
+            PaperFill.apply(rgb,w,h);
+        }
     }
 }

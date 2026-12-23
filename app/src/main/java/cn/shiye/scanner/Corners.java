@@ -125,16 +125,38 @@ final class Corners {
         return false;
     }
 
+    // Measure color relative to bright paper. A warm page can itself
+    // exceed the saturation threshold intended for a colored clip.
+    private int[] paperTint(){
+        int[] rg=new int[511],bg=new int[511];int n=0;
+        for(int y=0;y<200;y+=3)for(int x=0;x<200;x+=3){
+            if(light[y*N+x]<174)continue;
+            int c=rgb[index(x,y)],green=c>>8&255;
+            rg[255+(c>>16&255)-green]++;
+            bg[255+(c&255)-green]++;
+            n++;
+        }
+        if(n==0)return new int[]{0,0};
+        return new int[]{median(rg,n),median(bg,n)};
+    }
+    private static int median(int[] bins,int count){
+        int i=0,rank=count/2;
+        while(rank>=bins[i])rank-=bins[i++];
+        return i-255;
+    }
+
     // Clips have a compact jaw on the edge and two narrow wire runs
     // separated by a paper-colored opening. Inspect the two edge directions.
     private boolean clip(boolean transposed){
         final int w=132,h=186;
         byte[] mask=new byte[w*h];
+        int[] tint=paperTint();
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
             int u=transposed?y:x,v=transposed?x:y;
             int c=rgb[index(u,v)],r=c>>16&255,g=c>>8&255,b=c&255;
             int sat=Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b));
-            if(sat>37||light[v*N+u]<155)mask[y*w+x]=1;
+            int difference=Math.max(Math.abs(r-g-tint[0]),Math.abs(b-g-tint[1]));
+            if((sat>37&&difference>25)||light[v*N+u]<155)mask[y*w+x]=1;
         }
         int[] queue=new int[mask.length];
         int previous=0;
@@ -204,7 +226,7 @@ final class Corners {
         for(int t=0;t<span;t++){
             int start=from+t*along,k=fringe;
             while(k<band&&Paper.gray(rgb[start+k*in])>244)k++;
-            if(k==band)for(int i=0;i<fringe;i++)rgb[start+i*in]=0xffffffff;
+            if(k==band)for(int i=0;i<fringe;i++)rgb[start+i*in]=ERASE;
         }
         int low=0;
         while(low<span){
@@ -216,7 +238,7 @@ final class Corners {
                     int start=from+t*along,k=0;
                     while(k<band&&Paper.gray(rgb[start+k*in])<249)k++;
                     if(k==band)continue;
-                    for(int i=0;i<k;i++)rgb[start+i*in]=0xffffffff;
+                    for(int i=0;i<k;i++)rgb[start+i*in]=ERASE;
                 }
             }
             low=high;
